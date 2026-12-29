@@ -1,0 +1,6 @@
+{
+  "name": "MessMate",
+  "description": "Smart Hostel Mess Headcount & Food Waste Reducer — connect daily student meal intent with kitchen preparation, AI menu insights, and surplus food rescue.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

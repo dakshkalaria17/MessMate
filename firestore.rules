@@ -1,0 +1,68 @@
+rules_version = '2';
+
+// Reference Firestore Security Rules for MessMate production Firebase deployments.
+// Enforces deterministic poll document IDs (`${date}_${meal}_${rollNumber}`) for duplicate
+// prevention, strict field validation, and server/admin-only writes for surplus & admin data.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isValidDate(d) {
+      return d is string && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidMeal(m) {
+      return m in ['BREAKFAST', 'LUNCH', 'DINNER'];
+    }
+
+    function isValidPollStatus(s) {
+      return s in ['EATING', 'SKIPPING'];
+    }
+
+    function isValidRollNumber(r) {
+      return r is string && r.matches('^[A-Z0-9-]{3,20}$');
+    }
+
+    // Student meal poll responses:
+    // - Zero-login create allowed ONLY when docId matches `${date}_${meal}_${rollNumber}`
+    //   and the document does not already exist (hard duplicate prevention).
+    // - Students cannot read other students' roll numbers, update, or delete records.
+    // - Kitchen admin reads/seeding/clearing happen strictly through server-side Admin SDK routes.
+    match /polls/{docId} {
+      allow create: if !exists(/databases/$(database)/documents/polls/$(docId))
+        && request.resource.data.keys().hasOnly([
+          'rollNumber', 'date', 'meal', 'status', 'reason', 'isDemo', 'createdAt'
+        ])
+        && isValidRollNumber(request.resource.data.rollNumber)
+        && isValidDate(request.resource.data.date)
+        && isValidMeal(request.resource.data.meal)
+        && isValidPollStatus(request.resource.data.status)
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() <= 160
+        && request.resource.data.isDemo == false
+        && docId == (
+          request.resource.data.date + '_' +
+          request.resource.data.meal + '_' +
+          request.resource.data.rollNumber
+        );
+
+      allow read, update, delete: if false;
+    }
+
+    // Public read-only daily aggregate summaries (written strictly by server-side Admin SDK)
+    match /dailySummaries/{dateId} {
+      allow read: if isValidDate(dateId);
+      allow write: if false;
+    }
+
+    // Public read-only Surplus Food donation board (mutations strictly via PIN-protected /api/admin/*)
+    match /surplus/{itemId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
