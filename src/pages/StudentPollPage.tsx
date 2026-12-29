@@ -7,7 +7,7 @@ import {
   updatePollSettings,
   useLiveEvents,
 } from '../lib/api.ts';
-import type { DailySummary, MealType, PollReceipt, PollStatus } from '../shared/types.ts';
+import type { DailySummary, MealType, PollReceipt, PollStatus, StudentLeave } from '../shared/types.ts';
 import {
   buildPollDocId,
   isMealVotingClosed,
@@ -17,6 +17,7 @@ import {
   MEAL_ORDER,
   normalizeRollNumber,
 } from '../shared/formulas.ts';
+import { GoingHomeCard } from '../components/GoingHomeCard.tsx';
 
 interface StudentPollPageProps {
   date: string;
@@ -51,6 +52,7 @@ export function StudentPollPage({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [demoBypassCutoff, setDemoBypassCutoff] = useState<boolean>(false);
   const [togglingBypass, setTogglingBypass] = useState<boolean>(false);
+  const [activeLeave, setActiveLeave] = useState<StudentLeave | null>(null);
 
   // Clean up any stale device-local cache from earlier sessions so server is the single source of truth
   useEffect(() => {
@@ -179,6 +181,15 @@ export function StudentPollPage({
         </p>
       </div>
 
+      {/* Going Home / Weekend & Holiday Bulk-Skip Card */}
+      <GoingHomeCard
+        rollNumber={rollNumber}
+        onRollNumberChange={setRollNumber}
+        selectedDate={date}
+        onSummaryUpdated={onSubmitted}
+        onActiveLeaveChange={setActiveLeave}
+      />
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Main Poll Form */}
         <form
@@ -286,6 +297,18 @@ export function StudentPollPage({
               </span>
             </div>
           ) : null}
+
+          {activeLeave &&
+            activeLeave.rollNumber === normalizedRoll &&
+            activeLeave.mealSlots.some((s) => s.date === date && s.meal === meal) && (
+              <div
+                role="status"
+                className="p-3 rounded-lg bg-[#FFFBEB] border border-[#FCD34D] text-xs text-[#92400E]"
+              >
+                You are currently marked <strong>Skipping (On Leave)</strong> for {MEAL_LABELS[meal]}{' '}
+                on {date}. Click <strong>Cancel Leave / I&apos;m Back</strong> above to undo it.
+              </div>
+            )}
 
           {/* Eating / Skipping Toggle */}
           <div>
@@ -537,6 +560,7 @@ export function StudentPollPage({
                         <span className="font-semibold text-white">{MEAL_LABELS[mKey]}</span>
                         <span className="block font-mono tabular-nums text-[#B6E2C8] mt-0.5">
                           {m.eating} eating · {m.skipping} skipping
+                          {m.onLeave > 0 ? ` (${m.onLeave} on leave)` : ''}
                         </span>
                       </div>
                       <div className="text-right font-mono tabular-nums">

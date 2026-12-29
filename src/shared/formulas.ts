@@ -84,6 +84,135 @@ export function isValidRollNumber(roll: string): boolean {
   return /^[A-Z0-9-]{3,20}$/.test(roll);
 }
 
+export const MAX_LEAVE_DAYS = 31;
+
+function parseDateUtc(dateStr: string): Date | null {
+  if (!isValidDateString(dateStr)) return null;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return dt;
+}
+
+function formatUtcDateString(dt: Date): string {
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function addDaysToDateString(dateStr: string, days: number): string {
+  const dt = parseDateUtc(dateStr) ?? new Date();
+  const next = new Date(dt.getTime() + days * 24 * 60 * 60 * 1000);
+  return formatUtcDateString(next);
+}
+
+export function getWeekendPresetRange(
+  preset: 'THIS_WEEKEND' | 'LONG_WEEKEND',
+  baseDateStr = getTodayDateString()
+): {
+  startDate: string;
+  startMeal: MealType;
+  endDate: string;
+  endMeal: MealType;
+} {
+  const base = parseDateUtc(baseDateStr) ?? parseDateUtc(getTodayDateString())!;
+  const dow = base.getUTCDay(); // 0=Sun, 1=Mon, ..., 5=Fri, 6=Sat
+  const daysUntilFriday = (5 - dow + 7) % 7;
+  const friday = formatUtcDateString(
+    new Date(base.getTime() + daysUntilFriday * 24 * 60 * 60 * 1000)
+  );
+
+  if (preset === 'THIS_WEEKEND') {
+    return {
+      startDate: friday,
+      startMeal: 'DINNER',
+      endDate: addDaysToDateString(friday, 2), // Sunday
+      endMeal: 'DINNER',
+    };
+  }
+
+  return {
+    startDate: friday,
+    startMeal: 'DINNER',
+    endDate: addDaysToDateString(friday, 3), // Monday
+    endMeal: 'BREAKFAST',
+  };
+}
+
+export function enumerateMealSlots(
+  startDate: string,
+  startMeal: MealType,
+  endDate: string,
+  endMeal: MealType
+): {
+  valid: boolean;
+  error?: string;
+  slots: Array<{ date: string; meal: MealType }>;
+} {
+  const startDt = parseDateUtc(startDate);
+  const endDt = parseDateUtc(endDate);
+  if (!startDt || !endDt) {
+    return { valid: false, error: 'Please choose valid start and end dates.', slots: [] };
+  }
+
+  const startMealIdx = MEAL_ORDER.indexOf(startMeal);
+  const endMealIdx = MEAL_ORDER.indexOf(endMeal);
+  if (startMealIdx < 0 || endMealIdx < 0) {
+    return { valid: false, error: 'Please select valid start and end meals.', slots: [] };
+  }
+
+  const diffDays = Math.round((endDt.getTime() - startDt.getTime()) / (24 * 60 * 60 * 1000));
+  if (diffDays < 0 || (diffDays === 0 && endMealIdx < startMealIdx)) {
+    return {
+      valid: false,
+      error: 'End date and meal must be on or after the start date and meal.',
+      slots: [],
+    };
+  }
+
+  if (diffDays > MAX_LEAVE_DAYS) {
+    return {
+      valid: false,
+      error: `Bulk-skip leave range cannot exceed ${MAX_LEAVE_DAYS} days at once.`,
+      slots: [],
+    };
+  }
+
+  const slots: Array<{ date: string; meal: MealType }> = [];
+  for (let d = 0; d <= diffDays; d++) {
+    const currentDate = formatUtcDateString(new Date(startDt.getTime() + d * 24 * 60 * 60 * 1000));
+    const fromIdx = d === 0 ? startMealIdx : 0;
+    const toIdx = d === diffDays ? endMealIdx : MEAL_ORDER.length - 1;
+    for (let m = fromIdx; m <= toIdx; m++) {
+      slots.push({ date: currentDate, meal: MEAL_ORDER[m] });
+    }
+  }
+
+  return { valid: true, slots };
+}
+
+export function formatShortDateWithDay(dateStr: string): string {
+  const dt = parseDateUtc(dateStr);
+  if (!dt) return dateStr;
+  return dt.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+export function formatLeaveEndpoint(dateStr: string, meal: MealType): string {
+  return `${formatShortDateWithDay(dateStr)} ${MEAL_LABELS[meal]}`;
+}
+
 export function computeMealMetrics(
   meal: MealType,
   records: PollRecord[],
@@ -91,13 +220,18 @@ export function computeMealMetrics(
 ): MealMetrics {
   let eating = 0;
   let skipping = 0;
+  let onLeave = 0;
   let demoCount = 0;
   let liveCount = 0;
 
   for (const r of records) {
     if (r.meal !== meal) continue;
-    if (r.status === 'EATING') eating += 1;
-    else skipping += 1;
+    if (r.status === 'EATING') {
+      eating += 1;
+    } else {
+      skipping += 1;
+      if (r.isLeave) onLeave += 1;
+    }
     if (r.isDemo) demoCount += 1;
     else liveCount += 1;
   }
@@ -117,6 +251,7 @@ export function computeMealMetrics(
     totalStudents,
     eating,
     skipping,
+    onLeave,
     noResponse,
     safetyBuffer,
     recommendedCookingQty,
@@ -146,6 +281,7 @@ export function computeDailySummary(
 
   const totalEating = breakfast.eating + lunch.eating + dinner.eating;
   const totalSkipping = breakfast.skipping + lunch.skipping + dinner.skipping;
+  const totalOnLeave = breakfast.onLeave + lunch.onLeave + dinner.onLeave;
   const demoResponses = breakfast.demoCount + lunch.demoCount + dinner.demoCount;
   const liveResponses = breakfast.liveCount + lunch.liveCount + dinner.liveCount;
 
@@ -160,6 +296,7 @@ export function computeDailySummary(
       totalResponses: totalEating + totalSkipping,
       totalEating,
       totalSkipping,
+      totalOnLeave,
       estimatedFoodSavedKg: totalFoodSavedKg,
       estimatedCostSavedInr: Math.round(totalSkipping * COST_SAVED_INR_PER_SKIP),
       estimatedCo2AvoidedKg: totalCo2AvoidedKg,

@@ -4,6 +4,8 @@ export type PollStatus = 'EATING' | 'SKIPPING';
 
 export type SurplusStatus = 'AVAILABLE' | 'CLAIMED' | 'COLLECTED' | 'EXPIRED';
 
+export type LeavePreset = 'THIS_WEEKEND' | 'LONG_WEEKEND' | 'CUSTOM';
+
 export interface PollRecord {
   id: string; // Deterministic: `${date}_${meal}_${rollNumber}`
   rollNumber: string;
@@ -12,6 +14,21 @@ export interface PollRecord {
   status: PollStatus;
   reason: string;
   isDemo: boolean;
+  isLeave?: boolean;
+  leaveId?: string;
+  createdAt: string;
+}
+
+export interface StudentLeave {
+  id: string;
+  rollNumber: string;
+  preset: LeavePreset;
+  startDate: string; // YYYY-MM-DD
+  startMeal: MealType;
+  endDate: string; // YYYY-MM-DD
+  endMeal: MealType;
+  totalMeals: number;
+  mealSlots: Array<{ date: string; meal: MealType }>;
   createdAt: string;
 }
 
@@ -20,6 +37,7 @@ export interface MealMetrics {
   totalStudents: number;
   eating: number;
   skipping: number;
+  onLeave: number;
   noResponse: number;
   safetyBuffer: number;
   recommendedCookingQty: number;
@@ -38,6 +56,7 @@ export interface DailySummary {
     totalResponses: number;
     totalEating: number;
     totalSkipping: number;
+    totalOnLeave: number;
     estimatedFoodSavedKg: number;
     estimatedCostSavedInr: number;
     estimatedCo2AvoidedKg: number;

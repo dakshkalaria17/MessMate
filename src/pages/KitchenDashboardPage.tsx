@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Database, Trash2, LogOut, RefreshCw, Sparkles } from 'lucide-react';
+import { Database, Trash2, LogOut, RefreshCw, Sparkles, Home } from 'lucide-react';
 import {
   ApiError,
   clearDemoDataset,
@@ -259,9 +259,21 @@ export function KitchenDashboardPage({
             );
           })}
         </div>
-        <p className="text-xs text-[#597466]">
-          Service window: <span className="font-medium text-[#102A1E]">{MEAL_WINDOWS[selectedMeal]}</span>
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          {currentMeal && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FFFBEB] border border-[#FCD34D] text-xs font-semibold text-[#92400E] whitespace-nowrap">
+              <Home className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+              On Leave (Bulk-Skip):{' '}
+              <span className="font-mono tabular-nums font-bold text-[#78350F]">
+                {currentMeal.onLeave}
+              </span>
+            </span>
+          )}
+          <p className="text-xs text-[#597466]">
+            Service window:{' '}
+            <span className="font-medium text-[#102A1E]">{MEAL_WINDOWS[selectedMeal]}</span>
+          </p>
+        </div>
       </div>
 
       {/* Primary Kitchen Prep Target + Core Headcount Counters & Impact Metrics */}
@@ -282,6 +294,7 @@ export function KitchenDashboardPage({
                 </p>
                 <p className="mt-0.5 text-[11px] text-[#B6E2C8] font-mono tabular-nums">
                   {currentMeal.eating} Eating + {currentMeal.safetyBuffer} buffer
+                  {currentMeal.onLeave > 0 ? ` · ${currentMeal.onLeave} On Leave deducted` : ''}
                 </p>
               </div>
               <p className="mt-5 pt-4 border-t border-white/15 text-xs text-[#B6E2C8]">
@@ -312,7 +325,14 @@ export function KitchenDashboardPage({
               </div>
 
               <div className="bg-white border border-[#DCE8E1] rounded-xl p-5">
-                <p className="text-xs text-[#597466]">Confirmed Skipping</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-[#597466]">Confirmed Skipping</p>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FFFBEB] border border-[#FCD34D] text-[11px] font-semibold text-[#92400E] whitespace-nowrap">
+                    <Home className="w-3 h-3 text-[#D97706] shrink-0" />
+                    On Leave (Bulk-Skip):{' '}
+                    <span className="font-mono tabular-nums">{currentMeal.onLeave}</span>
+                  </span>
+                </div>
                 <p className="mt-2 text-3xl font-display font-bold tabular-nums text-[#B45309]">
                   {currentMeal.skipping}
                 </p>

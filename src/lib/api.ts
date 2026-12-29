@@ -4,9 +4,11 @@ import type {
   AdminDashboardData,
   DailySummary,
   GeminiInsightResult,
+  LeavePreset,
   MealType,
   PollReceipt,
   PollStatus,
+  StudentLeave,
   SurplusItem,
   SurplusStatus,
 } from '../shared/types.ts';
@@ -94,6 +96,42 @@ export function submitStudentPoll(payload: {
       tzOffsetMinutes: new Date().getTimezoneOffset(),
     }),
   });
+}
+
+export function fetchStudentLeaves(rollNumber: string): Promise<{ leaves: StudentLeave[] }> {
+  return requestJson<{ leaves: StudentLeave[] }>(
+    `/api/leaves?rollNumber=${encodeURIComponent(rollNumber)}`
+  );
+}
+
+export function createGoingHomeLeave(payload: {
+  rollNumber: string;
+  preset: LeavePreset;
+  startDate: string;
+  startMeal: MealType;
+  endDate: string;
+  endMeal: MealType;
+  summaryDate: string;
+}): Promise<{ leave: StudentLeave; summary: DailySummary }> {
+  return requestJson<{ leave: StudentLeave; summary: DailySummary }>('/api/leaves', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function cancelGoingHomeLeave(
+  leaveId: string,
+  rollNumber: string,
+  summaryDate: string
+): Promise<{ ok: boolean; removedMeals: number; summary: DailySummary }> {
+  return requestJson<{ ok: boolean; removedMeals: number; summary: DailySummary }>(
+    `/api/leaves/${encodeURIComponent(leaveId)}?rollNumber=${encodeURIComponent(
+      rollNumber
+    )}&summaryDate=${encodeURIComponent(summaryDate)}`,
+    {
+      method: 'DELETE',
+    }
+  );
 }
 
 export function fetchSurplusItems(): Promise<{ items: SurplusItem[] }> {

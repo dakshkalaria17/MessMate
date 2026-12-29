@@ -16,13 +16,16 @@ import {
 } from './src/server/auth.ts';
 import { generateSkipInsights } from './src/server/gemini.ts';
 import {
+  cancelStudentLeave,
   clearDemoData,
   createPollRecord,
+  createStudentLeave,
   createSurplusItem,
   deleteSurplusItem,
   getAnonymizedSkipReasons,
   getDailySummary,
   getDemoBypassCutoff,
+  listStudentLeaves,
   listSurplusItems,
   seedDemoData,
   setDemoBypassCutoff,
@@ -37,11 +40,12 @@ import {
   MEAL_ORDER,
   normalizeRollNumber,
 } from './src/shared/formulas.ts';
-import type { MealType, PollStatus, SurplusStatus } from './src/shared/types.ts';
+import type { LeavePreset, MealType, PollStatus, SurplusStatus } from './src/shared/types.ts';
 
 const VALID_MEALS = new Set<string>(MEAL_ORDER);
 const VALID_POLL_STATUSES = new Set<string>(['EATING', 'SKIPPING']);
 const VALID_SURPLUS_STATUSES = new Set<string>(['AVAILABLE', 'CLAIMED', 'COLLECTED', 'EXPIRED']);
+const VALID_LEAVE_PRESETS = new Set<string>(['THIS_WEEKEND', 'LONG_WEEKEND', 'CUSTOM']);
 
 async function startServer(): Promise<void> {
   const app = express();
@@ -193,6 +197,98 @@ async function startServer(): Promise<void> {
         createdAt: result.record.createdAt,
       },
       summary: getDailySummary(date),
+    });
+  });
+
+  // Student "Going Home" Bulk-Skip Leave endpoints
+  app.get('/api/leaves', (req, res) => {
+    const rawRoll = typeof req.query.rollNumber === 'string' ? req.query.rollNumber : '';
+    const rollNumber = normalizeRollNumber(rawRoll);
+    if (!isValidRollNumber(rollNumber)) {
+      res.status(400).json({
+        error: 'Provide a valid Roll Number to check active leave status.',
+      });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ leaves: listStudentLeaves(rollNumber) });
+  });
+
+  app.post('/api/leaves', (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const rawRoll = typeof body?.rollNumber === 'string' ? body.rollNumber : '';
+    const rollNumber = normalizeRollNumber(rawRoll);
+    const rawPreset = typeof body?.preset === 'string' ? body.preset.trim().toUpperCase() : 'CUSTOM';
+    const preset: LeavePreset = VALID_LEAVE_PRESETS.has(rawPreset)
+      ? (rawPreset as LeavePreset)
+      : 'CUSTOM';
+    const startDate = typeof body?.startDate === 'string' ? body.startDate.trim() : '';
+    const startMeal = typeof body?.startMeal === 'string' ? body.startMeal.trim().toUpperCase() : '';
+    const endDate = typeof body?.endDate === 'string' ? body.endDate.trim() : '';
+    const endMeal = typeof body?.endMeal === 'string' ? body.endMeal.trim().toUpperCase() : '';
+    const summaryDate =
+      typeof body?.summaryDate === 'string' && isValidDateString(body.summaryDate)
+        ? body.summaryDate
+        : getTodayDateString();
+
+    if (!isValidRollNumber(rollNumber)) {
+      res.status(400).json({
+        error: 'Enter a valid Roll Number (3–20 letters, numbers, or hyphens, e.g., 24CS042).',
+      });
+      return;
+    }
+    if (!isValidDateString(startDate) || !isValidDateString(endDate)) {
+      res.status(400).json({ error: 'Please select valid start and end dates (YYYY-MM-DD).' });
+      return;
+    }
+    if (!VALID_MEALS.has(startMeal) || !VALID_MEALS.has(endMeal)) {
+      res.status(400).json({ error: 'Select valid meals: Breakfast, Lunch, or Dinner.' });
+      return;
+    }
+
+    const outcome = createStudentLeave({
+      rollNumber,
+      preset,
+      startDate,
+      startMeal: startMeal as MealType,
+      endDate,
+      endMeal: endMeal as MealType,
+    });
+
+    if (!outcome.ok) {
+      res.status(400).json({ error: outcome.error });
+      return;
+    }
+
+    res.status(201).json({
+      leave: outcome.leave,
+      summary: getDailySummary(summaryDate),
+    });
+  });
+
+  app.delete('/api/leaves/:id', (req, res) => {
+    const leaveId = req.params.id;
+    const rawRoll =
+      typeof req.query.rollNumber === 'string'
+        ? req.query.rollNumber
+        : typeof req.body?.rollNumber === 'string'
+          ? req.body.rollNumber
+          : undefined;
+    const summaryDate =
+      typeof req.query.summaryDate === 'string' && isValidDateString(req.query.summaryDate)
+        ? req.query.summaryDate
+        : getTodayDateString();
+
+    const outcome = cancelStudentLeave(leaveId, rawRoll);
+    if (!outcome.ok) {
+      res.status(404).json({ error: outcome.error });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      removedMeals: outcome.removedMeals,
+      summary: getDailySummary(summaryDate),
     });
   });
 

@@ -4,18 +4,22 @@ import path from 'node:path';
 import type {
   AnonymizedSkipReason,
   DailySummary,
+  LeavePreset,
   MealType,
   PollRecord,
   PollStatus,
+  StudentLeave,
   SurplusItem,
   SurplusStatus,
 } from '../shared/types.ts';
 import {
   buildPollDocId,
   computeDailySummary,
+  enumerateMealSlots,
   getTodayDateString,
   HOSTEL_BASELINE_STUDENTS,
   MEAL_ORDER,
+  normalizeRollNumber,
 } from '../shared/formulas.ts';
 
 interface StoredPinHash {
@@ -27,6 +31,7 @@ interface StoredPinHash {
 interface PersistedState {
   polls: Record<string, PollRecord>;
   surplus: Record<string, SurplusItem>;
+  leaves: Record<string, StudentLeave>;
   adminPinHash: StoredPinHash | null;
   startupSeeded?: boolean;
   surplusSampleVersion?: number;
@@ -48,6 +53,7 @@ function createInitialState(): PersistedState {
   return {
     polls: {},
     surplus: {},
+    leaves: {},
     adminPinHash: null,
     startupSeeded: false,
     surplusSampleVersion: 0,
@@ -204,6 +210,7 @@ function loadState(): PersistedState {
       loaded = {
         polls: parsed.polls && typeof parsed.polls === 'object' ? parsed.polls : {},
         surplus: parsed.surplus && typeof parsed.surplus === 'object' ? parsed.surplus : {},
+        leaves: parsed.leaves && typeof parsed.leaves === 'object' ? parsed.leaves : {},
         adminPinHash: parsed.adminPinHash ?? null,
         startupSeeded: parsed.startupSeeded === true,
         surplusSampleVersion:
@@ -584,4 +591,112 @@ export function deleteSurplusItem(id: string): boolean {
   persistState();
   notify({ type: 'surplus_updated' });
   return true;
+}
+
+export function listStudentLeaves(rollNumber: string): StudentLeave[] {
+  const normalized = normalizeRollNumber(rollNumber);
+  return Object.values(state.leaves)
+    .filter((l) => l.rollNumber === normalized)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function createStudentLeave(input: {
+  rollNumber: string;
+  preset: LeavePreset;
+  startDate: string;
+  startMeal: MealType;
+  endDate: string;
+  endMeal: MealType;
+}): { ok: true; leave: StudentLeave } | { ok: false; error: string } {
+  const rollNumber = normalizeRollNumber(input.rollNumber);
+  const range = enumerateMealSlots(
+    input.startDate,
+    input.startMeal,
+    input.endDate,
+    input.endMeal
+  );
+
+  if (!range.valid || range.slots.length === 0) {
+    return {
+      ok: false,
+      error: range.error ?? 'Select at least one meal for your Going Home leave.',
+    };
+  }
+
+  // Replace any prior active leave for the same student so leave status stays unambiguous
+  for (const [existingLeaveId, existingLeave] of Object.entries(state.leaves)) {
+    if (existingLeave.rollNumber === rollNumber) {
+      delete state.leaves[existingLeaveId];
+      for (const [pollId, pollRec] of Object.entries(state.polls)) {
+        if (pollRec.leaveId === existingLeaveId) {
+          delete state.polls[pollId];
+        }
+      }
+    }
+  }
+
+  const ts = new Date().toISOString();
+  const leaveId = `leave_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  const leave: StudentLeave = {
+    id: leaveId,
+    rollNumber,
+    preset: input.preset,
+    startDate: input.startDate,
+    startMeal: input.startMeal,
+    endDate: input.endDate,
+    endMeal: input.endMeal,
+    totalMeals: range.slots.length,
+    mealSlots: range.slots,
+    createdAt: ts,
+  };
+
+  state.leaves[leaveId] = leave;
+
+  for (const slot of range.slots) {
+    const docId = buildPollDocId(slot.date, slot.meal, rollNumber);
+    state.polls[docId] = {
+      id: docId,
+      rollNumber,
+      date: slot.date,
+      meal: slot.meal,
+      status: 'SKIPPING',
+      reason: 'Going Home (On Leave)',
+      isDemo: false,
+      isLeave: true,
+      leaveId,
+      createdAt: ts,
+    };
+  }
+
+  persistState();
+  notify({ type: 'polls_updated', date: input.startDate });
+  return { ok: true, leave };
+}
+
+export function cancelStudentLeave(
+  leaveId: string,
+  rollNumber?: string
+): { ok: true; removedMeals: number; leave: StudentLeave } | { ok: false; error: string } {
+  const existing = state.leaves[leaveId];
+  if (!existing) {
+    return { ok: false, error: 'Active leave record not found.' };
+  }
+
+  if (rollNumber && normalizeRollNumber(rollNumber) !== existing.rollNumber) {
+    return { ok: false, error: 'Roll Number does not match this leave record.' };
+  }
+
+  delete state.leaves[leaveId];
+
+  let removedMeals = 0;
+  for (const [pollId, pollRec] of Object.entries(state.polls)) {
+    if (pollRec.leaveId === leaveId) {
+      delete state.polls[pollId];
+      removedMeals += 1;
+    }
+  }
+
+  persistState();
+  notify({ type: 'polls_updated', date: existing.startDate });
+  return { ok: true, removedMeals, leave: existing };
 }
